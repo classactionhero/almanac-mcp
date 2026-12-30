@@ -1,9 +1,9 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "app.classactionhero/almanac",
-  "description": "The Enshitification Almanac: scored company profiles, stages, incidents, and the method codebook.",
+  "description": "Enshittification tracker: which products got worse. Scored company profiles, stages, incidents.",
   "title": "The Enshitification Almanac",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "websiteUrl": "https://classactionhero.app/enshittification/",
   "remotes": [
     {
