@@ -1,0 +1,10 @@
+{
+  "name": "enshitification-almanac",
+  "description": "The Enshitification Almanac: scored company profiles, stages, incidents, and the method codebook.",
+  "version": "1.0.0",
+  "mcpServers": {
+    "enshitification-almanac": {
+      "httpUrl": "https://almanac-mcp.jzeichner.workers.dev/mcp"
+    }
+  }
+}
