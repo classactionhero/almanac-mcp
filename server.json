@@ -1,0 +1,18 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "app.classactionhero/almanac",
+  "description": "The Enshitification Almanac: scored company profiles, stages, incidents, and the method codebook.",
+  "title": "The Enshitification Almanac",
+  "version": "1.0.1",
+  "websiteUrl": "https://classactionhero.app/enshittification/",
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://almanac-mcp.jzeichner.workers.dev/mcp"
+    }
+  ],
+  "repository": {
+    "url": "https://github.com/classactionhero/almanac-mcp",
+    "source": "github"
+  }
+}
