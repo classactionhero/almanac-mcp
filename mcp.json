@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "enshitification-almanac": {
+      "url": "https://almanac-mcp.jzeichner.workers.dev/mcp",
+      "type": "streamable-http"
+    }
+  }
+}
