@@ -1,0 +1,26 @@
+# almanac-mcp — The Enshitification Almanac MCP server (Cloudflare Worker)
+# Canonical deploy in this workspace is deploy.py (Cloudflare API via the
+# registered custom.cloudflare credential, same pattern as cah-mcp).
+# This file exists so the worker also builds under standard wrangler
+# tooling:  npx wrangler deploy   /   npx wrangler dev
+name = "almanac-mcp"
+main = "worker.js"
+compatibility_date = "2025-01-01"
+workers_dev = true
+
+[vars]
+# Live Almanac dataset. Fallback (in worker.js) is the same baked file
+# on the data-only origin cah-origin.surge.sh.
+DATA_URL = "https://classactionhero.app/enshittification/data.json"
+
+# ToolStats DO: per-tool call counting. The ADMIN_SECRET secret
+# (X-Admin-Secret gate for /admin/tool-stats) is set via the Secrets
+# API by deploy.py, never as a plain var.
+[durable_objects]
+bindings = [
+  { name = "TOOL_STATS", class_name = "ToolStats" }
+]
+
+[[migrations]]
+tag = "v1-toolstats"
+new_sqlite_classes = ["ToolStats"]
