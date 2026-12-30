@@ -51,6 +51,9 @@ const SERVER_INFO = {
   title: "The Enshitification Almanac",
   websiteUrl: "https://classactionhero.app/enshittification/",
 };
+const LLMS_TXT = "# app.classactionhero/almanac\n\nThe Enshitification Almanac: scored company profiles, stages, incidents, and the method codebook.\n\nMCP endpoint: https://almanac-mcp.jzeichner.workers.dev/mcp\nTools: get_company, list_companies, search_methods\nPrivacy: https://almanac-mcp.jzeichner.workers.dev/privacy\nSource: Fleet directory https://classactionhero.app/api/\n";
+const PRIVACY_MD = "# Privacy \u2014 The Enshitification Almanac MCP\n\nLast updated December 28, 2026.\n\nOperated by Class Action Hero. Contact: classactionherohq@proton.me\nMCP endpoint: https://almanac-mcp.jzeichner.workers.dev/mcp\nRegistry name: app.classactionhero/almanac\n\n## Cookies\n\n**This server sets no cookies.** Cloudflare, which hosts the\nserver, may set cookies under its own policy.\n\n## What the server receives when you call it\n\n- **Tool-call arguments**: company ids or names, and method search\n  terms.\n- **Tool-call metadata**: per-tool call counts in the server's\n  ToolStats store, readable only by the operator with an admin\n  secret. A per-IP soft cap (600 requests/hour per isolate) applies\n  to MCP traffic.\n- **No account and no API key are required.** All tools are free\n  and read-only.\n\n## What the server does not do\n\nNo sale of data. No accounts, no advertising, no third-party\ntrackers. Company names you look up are processed in the request;\nthe server keeps aggregate per-tool counts, not a per-caller lookup\nhistory.\n\n## Retention\n\nAggregate per-tool call counts only. To report an error or ask a\ndeletion question, email classactionherohq@proton.me.\n\n## What this server's tools access\n\n- `list_companies`: every scored company profile in the Almanac\n  (name, score, stage, band trend). Scores are served exactly as\n  stored in the dataset and never recomputed by the server.\n- `get_company`: one profile by id or name, including documented\n  incidents and the regulator-record flag.\n- `search_methods`: the Almanac codebook taxonomy (40 methods in\n  8 families).\n\nThe dataset is loaded at runtime from\nhttps://classactionhero.app/enshittification/data.json (15-minute\nin-isolate cache), falling back to the same published file on the\ndata-only origin cah-origin.surge.sh. The server sends no caller\ndata to those hosts beyond fetching the public data file.\n\n## Data sources\n\nThe Enshitification Almanac dataset by Class Action Hero: scored\ncompany profiles, stages, documented incidents with sources, and\nthe method codebook, published at\nhttps://classactionhero.app/enshittification/ .\n";
+
 const SOURCE_LINE =
   "Source: The Enshitification Almanac by Class Action Hero: " +
   "https://classactionhero.app/enshittification/. Pro (higher limits, " +
@@ -247,11 +250,7 @@ const TOOLS = {
   list_companies: {
     title: "List scored companies in the Almanac",
     description:
-      "List every scored company profile in The Enshitification Almanac by " +
-      "Class Action Hero: name, score (the Almanac's stored index_s value, " +
-      "served exactly as stored), enshitification stage (0 to 4), and band " +
-      "trend. Use for questions like 'which companies are in the Almanac' " +
-      "or 'what stage is each platform at'.",
+      "Which companies are in the Enshitification Almanac, and how bad is each one? Returns every scored company profile: name, score (the Almanac's stored index_s value, served exactly as stored), enshitification stage (0 to 4), and band trend. Use for 'which companies are in the Almanac' or 'what stage is each platform at'.",
     inputSchema: { type: "object", additionalProperties: false, properties: {} },
     outputSchema: envelopeSchema({
       count: { type: "integer" },
@@ -286,12 +285,7 @@ const TOOLS = {
   get_company: {
     title: "Get one company's Almanac profile",
     description:
-      "Get one company's full Enshitification Almanac profile by id (e.g. " +
-      "'google-search') or by name (e.g. 'Google Search'): score (stored " +
-      "index_s, exactly as stored), stage and stage rationale, band trend, " +
-      "the codebook methods recorded against it, its documented incidents " +
-      "with dates, tiers and sources, and whether it has a regulator " +
-      "record. Example: {\"id\": \"google-search\"}.",
+      "How has this company gotten worse, and what is the evidence? Pass a company id ('google-search') or name ('Google Search') and get its full Enshitification Almanac profile: score (stored index_s, exactly as stored), stage and stage rationale, band trend, the codebook methods recorded against it, its documented incidents with dates, tiers and sources, and whether it has a regulator record. If you do not have an id yet, browse with list_companies or find companies by a named method with search_methods; get_company is the full profile for one company already picked. Example: {\"id\": \"google-search\"}.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -326,11 +320,7 @@ const TOOLS = {
   search_methods: {
     title: "Search the Almanac codebook of methods",
     description:
-      "Search or list the Enshitification Almanac codebook: the taxonomy of " +
-      "documented enshitification methods (40 methods in 8 families). Each " +
-      "result gives the method code, name, family, and what it documents " +
-      "(its definition). With no query, lists all methods. Example: " +
-      "{\"query\": \"cancellation\"}.",
+      "What are the documented ways platforms get worse? Searches the Enshitification Almanac codebook, the taxonomy of documented enshitification methods (40 methods in 8 families). Each result gives the method code, name, family, and what it documents (its definition). With no query, lists all methods. Example: {\"query\": \"cancellation\"}.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -377,8 +367,35 @@ const TOOLS = {
   },
 };
 
-function toolList() {
-  return Object.entries(TOOLS).map(([name, t]) => {
+// Lite tool set for the ?profile=lite surface (surface-pruning
+// pass, 2026-12-30; same mechanism as fleet chassis v1.2.6):
+// hero/verdict tools plus discovery. No profile requested = the
+// full surface, byte-identical to before. tools/call for a tool
+// outside the lite set answers -32602, the same shape as an
+// unknown tool.
+const LITE_TOOLS = ["list_companies", "get_company"];
+
+function requestProfile(ctx) {
+  if (!Array.isArray(LITE_TOOLS) || !LITE_TOOLS.length) return null;
+  const req = ctx && ctx.request;
+  if (!req) return null;
+  try {
+    if (new URL(req.url).searchParams.get("profile") === "lite") return "lite";
+  } catch { /* fall through to the header check */ }
+  const h = req.headers && req.headers.get("X-MCP-Profile");
+  if (h && h.trim().toLowerCase() === "lite") return "lite";
+  return null;
+}
+
+function liteAllows(ctx, name) {
+  if (requestProfile(ctx) !== "lite") return true;
+  return LITE_TOOLS.includes(name);
+}
+
+function toolList(profile) {
+  return Object.entries(TOOLS)
+    .filter(([name]) => profile !== "lite" || !Array.isArray(LITE_TOOLS) || LITE_TOOLS.includes(name))
+    .map(([name, t]) => {
     const entry = {
       name,
       title: t.title || name,
@@ -403,12 +420,69 @@ function rpcError(id, code, message) {
   return { jsonrpc: "2.0", id: id ?? null, error: { code, message } };
 }
 
+
+// ---------------------------------------------------------------------------
+// Skills serving (SEP-2640) + Agent Skills discovery index (v0.2.0).
+// Single skill, published 2026-12-29 for the skills.sh well-known index;
+// content is the publish-ready SKILL.md from the horizon-2027 skill spec,
+// served verbatim. The discovery index is generated from SKILLS so it
+// can never drift from the served skill; digest = SHA-256 of the exact
+// SKILL.md bytes served at the entry's url.
+// ---------------------------------------------------------------------------
+
+const SKILLS = [
+ {
+  "name": "almanac-company-check",
+  "description": "Use when a user asks how a company treats its users, whether a platform has gotten worse, what stage of enshittification a service is in, or what a specific dark-pattern or platform-decay method means. Teaches The Enshitification Almanac MCP server's canonical flow: list or find the company profile, read the full record (score, stage, rationale, documented incidents, regulator flag), and explain any method through the codebook, always presenting the stored score as stored and the dataset's as-of date.",
+  "content": "---\nname: almanac-company-check\ndescription: Use when a user asks how a company treats its users, whether a platform has gotten worse, what stage of enshittification a service is in, or what a specific dark-pattern or platform-decay method means. Teaches The Enshitification Almanac MCP server's canonical flow: list or find the company profile, read the full record (score, stage, rationale, documented incidents, regulator flag), and explain any method through the codebook, always presenting the stored score as stored and the dataset's as-of date.\n---\n\n# Checking a company in The Enshitification Almanac\n\nYou have The Enshitification Almanac MCP server connected. It serves\nscored company profiles and a 40-method codebook (8 families)\ndocumenting how platforms decay. Work in this order.\n\n## Canonical call sequence\n\n1. **Find the profile.** Call `list_companies` to see every scored\n   profile (name, score, stage, band trend), or go straight to\n   `get_company` when the user names a company.\n2. **Read the full record** with `get_company` before characterizing a\n   company: score, stage, stage rationale, band trend, methods\n   recorded, documented incidents (each with date, tier, text, and\n   source), and the regulator-record flag.\n3. **Explain methods through the codebook.** When a method code or\n   name comes up, call `search_methods` and explain it from the\n   codebook entry (code, name, family, what it documents), not from\n   your own paraphrase of the term.\n\n## How to present the verdict\n\n- Lead with the stored score and stage, then the rationale and the\n  strongest documented incidents with their dates and sources.\n- The score is the dataset's stored value, served exactly as stored.\n  Never recompute it, round it into a different claim, or blend it\n  with your own opinion of the company. If you add your own view,\n  label it as yours, after the record.\n- Incidents are documented events, not vibes: cite the incident's\n  date and source as returned. If a company has no profile, say the\n  Almanac has not scored it; do not improvise one.\n- State the dataset's as-of date (in the server's data block) when\n  the user is relying on currency.\n- Every answer carries the server's source line exactly as returned.\n"
+ }
+];
+
+async function skillSha256Hex(text) {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function skillManifest() {
+  const out = [];
+  for (const sk of SKILLS) {
+    out.push({
+      name: sk.name,
+      description: sk.description,
+      files: [{
+        path: "SKILL.md",
+        digest: await skillSha256Hex(sk.content),
+        size: new TextEncoder().encode(sk.content).length,
+      }],
+    });
+  }
+  return out;
+}
+
+async function skillsWellKnownIndex(origin) {
+  const out = [];
+  for (const sk of SKILLS) {
+    out.push({
+      name: sk.name,
+      description: sk.description,
+      type: "skill-md",
+      url: `${origin}/.well-known/skills/${sk.name}/SKILL.md`,
+      digest: "sha256:" + (await skillSha256Hex(sk.content)),
+    });
+  }
+  return {
+    $schema: "https://schemas.agentskills.io/discovery/0.2.0/schema.json",
+    skills: out,
+  };
+}
+
 export async function handleRpc(msg, env, ctx) {
   const { id, method, params } = msg || {};
   const isNotification = id === undefined || id === null;
 
   switch (method) {
     case "initialize": {
+      await agentObserveInitialize(env, ctx, params);
       // Honest versioning (cah-mcp convention): negotiate to the
       // client's version when supported, else our latest supported.
       const requested = params && params.protocolVersion;
@@ -433,11 +507,24 @@ export async function handleRpc(msg, env, ctx) {
     case "ping":
       return isNotification ? null : rpcResult(id, {});
     case "tools/list":
-      return rpcResult(id, { tools: toolList() });
+      await agentObserveList(env, ctx);
+      return rpcResult(id, { tools: toolList(requestProfile(ctx)) });
+    // Fleet chassis v1.2.2 parity (2026-12-29): skills/list,
+    // skills/get, resources/list, resources/templates/list,
+    // resources/read and prompts/* are intentionally NOT handled
+    // here. They fall through to the default method-not-found
+    // (-32601), the shape Anthropic's Connectors Directory reader
+    // approved on the tools-only servers; advertising the resources
+    // capability + SEP-2640 skills extension over MCP got all 10
+    // fleet servers rejected with "couldn't read everything that
+    // your server lists" (see mcp-fleet/claude-submissions-2026-12-29/
+    // NEEDS-CHANGES-DIAGNOSIS.md). Skills remain available over
+    // HTTP at /.well-known/skills/ only.
     case "tools/call": {
       const name = params && params.name;
       const tool = TOOLS[name];
-      if (!tool) return rpcError(id, -32602, `unknown tool: ${name}`);
+      if (!tool) { await agentObserveCall(env, ctx, false); return rpcError(id, -32602, `unknown tool: ${name}`); }
+      if (!liteAllows(ctx, name)) { await agentObserveCall(env, ctx, false); return rpcError(id, -32602, `tool ${name} is not served on the lite profile of this server; connect to the same endpoint without ?profile=lite for the full tool surface`); }
       // Per-tool call counting: fire-and-forget into the ToolStats DO;
       // a counting failure never affects the call.
       if (env && env.TOOL_STATS) {
@@ -452,8 +539,10 @@ export async function handleRpc(msg, env, ctx) {
       try {
         const doc = await loadData(env);
         const result = await tool.run(params.arguments || {}, doc);
+        await agentObserveCall(env, ctx, !result.isError);
         return rpcResult(id, result);
       } catch (e) {
+        await agentObserveCall(env, ctx, false);
         return rpcResult(id, toolError(`tool failed: ${e.message}`));
       }
     }
@@ -494,6 +583,152 @@ function todayPT() {
   }).format(new Date());
 }
 
+
+// ---------------------------------------------------------------------------
+// Agent measurement (CTR program W1, 2026-12-30; spec in
+// mcp-fleet/agent-ctr-2026-12-30/MEASUREMENT.md). Standalone-server
+// splice of the fleet chassis v1.2.3 extension: initialize events
+// carry a privacy-preserving agent fingerprint (SHA-256 over
+// clientInfo name+version + protocolVersion + key-id-or-IP-/24; no
+// raw IPs stored, ever), tools/list and tools/call events join to
+// sessions (Mcp-Session-Id when the client sends one, else a hash
+// of IP /24 + presented-key hash + user-agent), and
+// GET /admin/tool-stats gains an `agents` block. Known
+// crawler/inspector clients (fleet-health, ctr-program-probe,
+// glama, registry, validator patterns) are bucketed `crawler` and
+// excluded from the agent metrics. Recording is awaited (so a
+// session's events land in order) but fail-silent: a measurement
+// failure never changes a response.
+// ---------------------------------------------------------------------------
+
+const AGENT_CRAWLER_PATTERNS = [
+  "fleet-health", "ctr-program-probe", "glama", "registry", "validator",
+];
+
+function agentIsCrawler(clientName, ua) {
+  const n = String(clientName || "").toLowerCase();
+  const u = String(ua || "").toLowerCase();
+  return AGENT_CRAWLER_PATTERNS.some((p) => n.includes(p) || u.includes(p));
+}
+
+function ipPrefix(ip) {
+  const s = String(ip || "");
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(s)) {
+    return s.split(".").slice(0, 3).join(".") + ".0/24";
+  }
+  if (s.includes(":")) return s.split(":").slice(0, 3).join(":") + "::/48";
+  return "unknown";
+}
+
+async function agentSha256Hex(text) {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function agentEvent(env, payload) {
+  if (!env || !env.TOOL_STATS) return;
+  try {
+    const stub = env.TOOL_STATS.get(env.TOOL_STATS.idFromName("global"));
+    await stub.fetch("https://tool-stats/agent-event", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  } catch { /* measurement is best-effort; never affects the call */ }
+}
+
+async function agentJoinKey(request) {
+  if (!request) return "f:unknown";
+  const sid = request.headers.get("Mcp-Session-Id");
+  if (sid) return "s:" + (await agentSha256Hex(sid)).slice(0, 32);
+  const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+  const ua = request.headers.get("User-Agent") || "";
+  const input = ipPrefix(ip) + "|anon|" + ua.slice(0, 120);
+  return "f:" + (await agentSha256Hex(input)).slice(0, 32);
+}
+
+async function agentObserveInitialize(env, ctx, params) {
+  try {
+    const request = ctx && ctx.request;
+    if (!request) return;
+    const ci = (params && params.clientInfo) || {};
+    const name = typeof ci.name === "string" ? ci.name.slice(0, 80) : "";
+    const version = typeof ci.version === "string" ? ci.version.slice(0, 40) : "";
+    const proto = params && typeof params.protocolVersion === "string"
+      ? params.protocolVersion : "";
+    // This server has no key funnel: every caller is anonymous and
+    // the fingerprint identity is the caller IP /24.
+    const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+    const fp = (await agentSha256Hex(
+      [name, version, proto, "ip:" + ipPrefix(ip)].join("\n"))).slice(0, 32);
+    await agentEvent(env, {
+      type: "init", fp, family: name || "unknown", keyed: false,
+      crawler: agentIsCrawler(name, request.headers.get("User-Agent")),
+      join: await agentJoinKey(request),
+    });
+  } catch { /* best-effort */ }
+}
+
+async function agentObserveList(env, ctx) {
+  try {
+    const request = ctx && ctx.request;
+    if (!request) return;
+    await agentEvent(env, { type: "list", join: await agentJoinKey(request) });
+  } catch { /* best-effort */ }
+}
+
+async function agentObserveCall(env, ctx, ok) {
+  try {
+    const request = ctx && ctx.request;
+    if (!request) return;
+    await agentEvent(env, {
+      type: "call", ok: !!ok, join: await agentJoinKey(request),
+    });
+  } catch { /* best-effort */ }
+}
+
+// Agent-measurement day record (CTR program W1). fpSet holds the
+// day's distinct agent fingerprints (capped at 500; beyond the cap
+// the day reports fingerprint_cap: true and unique counts stop
+// growing while event counts keep counting). families[fam] tracks
+// initialize events, unique fingerprints, tools/list events and
+// tools/call events attributed through the session join.
+function emptyAgentDay() {
+  return {
+    init: 0, list: 0, firstCall: 0, repeatCall: 0, payoff: 0,
+    keyedSessions: 0, crawlerInit: 0, fpSet: [], fpOverflow: false,
+    families: {},
+  };
+}
+
+function agentDayView(d, authBucket) {
+  const fams = {};
+  for (const [fam, fe] of Object.entries(d.families || {})) {
+    fams[fam] = {
+      initialize_events: fe.init || 0,
+      unique_fingerprints: fe.uniq || 0,
+      tools_list_events: fe.list || 0,
+      tools_call_events: fe.calls || 0,
+    };
+  }
+  const keyed = (authBucket && authBucket.tools_call_keyed) || 0;
+  const anon = (authBucket && authBucket.tools_call_anonymous) || 0;
+  return {
+    initialize_events: d.init || 0,
+    unique_fingerprints: (d.fpSet || []).length,
+    fingerprint_cap: d.fpOverflow ? "500+" : null,
+    tools_list_events: d.list || 0,
+    first_call_sessions: d.firstCall || 0,
+    repeat_call_sessions: d.repeatCall || 0,
+    payoff_sessions: d.payoff || 0,
+    keyed_sessions: d.keyedSessions || 0,
+    keyed_share_calls: keyed + anon > 0
+      ? Math.round((keyed / (keyed + anon)) * 1000) / 1000 : null,
+    crawler_initialize_events: d.crawlerInit || 0,
+    by_client_family: fams,
+  };
+}
+
 export class ToolStats {
   constructor(state, env) {
     this.storage = state.storage;
@@ -516,11 +751,117 @@ export class ToolStats {
       await this.storage.put("days", days);
       return Response.json({ ok: true, tool, total: counts[tool] });
     }
+
+    if (url.pathname === "/agent-event") {
+      // Agent measurement (CTR program W1): initialize / tools/list
+      // / tools/call session funnel. Sessions live for 2 hours in
+      // `agentSessions` (the join window is 30 minutes; the extra
+      // slack absorbs clock skew and slow clients) and are pruned
+      // on every event. Crawler sessions are tracked so their
+      // list/call events can be excluded, but they bump only
+      // crawlerInit. A session record created by a list/call event
+      // with no prior initialize is a stub (the client connected
+      // before this code shipped, or never initialized); stubs
+      // still count toward first/repeat/payoff when they qualify.
+      let f;
+      try { f = await request.json(); } catch { return Response.json({ ok: false }, { status: 400 }); }
+      if (!f || !["init", "list", "call"].includes(f.type)) {
+        return Response.json({ ok: false }, { status: 400 });
+      }
+      const day = todayPT();
+      const now = Date.now();
+      const agentDays = (await this.storage.get("agentDays")) || {};
+      const d = agentDays[day] || emptyAgentDay();
+      if (!Array.isArray(d.fpSet)) d.fpSet = [];
+      if (!d.families || typeof d.families !== "object") d.families = {};
+      const sessions = (await this.storage.get("agentSessions")) || {};
+      for (const k of Object.keys(sessions)) {
+        if (now - (sessions[k].t || 0) > 2 * 3600 * 1000) delete sessions[k];
+      }
+      const join = String(f.join || "").slice(0, 80);
+      const getSess = () => {
+        if (!join) return null;
+        if (!sessions[join]) {
+          sessions[join] = {
+            t: now, listed: false, calls: 0, fc: false, rc: false,
+            payoff: false, crawler: false, fam: null, stub: true,
+          };
+        }
+        return sessions[join];
+      };
+      if (f.type === "init") {
+        const s = getSess();
+        if (s) {
+          s.t = now; s.stub = false; s.crawler = !!f.crawler;
+          s.fam = String(f.family || "unknown").slice(0, 80) || "unknown";
+        }
+        if (f.crawler) {
+          d.crawlerInit += 1;
+        } else {
+          d.init += 1;
+          const fam = String(f.family || "unknown").slice(0, 80) || "unknown";
+          const fe = d.families[fam] ||
+            (d.families[fam] = { init: 0, uniq: 0, list: 0, calls: 0 });
+          fe.init += 1;
+          const fp = String(f.fp || "");
+          if (fp && !d.fpSet.includes(fp)) {
+            if (d.fpSet.length < 500) { d.fpSet.push(fp); fe.uniq += 1; }
+            else d.fpOverflow = true;
+          }
+          if (f.keyed) d.keyedSessions += 1;
+        }
+      } else if (f.type === "list") {
+        const s = getSess();
+        if (s) {
+          s.t = now; s.listed = true;
+          if (!s.crawler) {
+            d.list += 1;
+            if (s.fam) {
+              const fe = d.families[s.fam] ||
+                (d.families[s.fam] = { init: 0, uniq: 0, list: 0, calls: 0 });
+              fe.list += 1;
+            }
+          }
+        }
+      } else if (f.type === "call") {
+        const s = getSess();
+        if (s) {
+          s.t = now;
+          if (!s.crawler) {
+            if (s.fam) {
+              const fe = d.families[s.fam] ||
+                (d.families[s.fam] = { init: 0, uniq: 0, list: 0, calls: 0 });
+              fe.calls += 1;
+            }
+            if (s.calls === 0) {
+              if (s.listed && !s.fc) { d.firstCall += 1; s.fc = true; }
+              if (f.ok && !s.payoff) { d.payoff += 1; s.payoff = true; }
+            } else if (s.calls === 1) {
+              if (!s.rc) { d.repeatCall += 1; s.rc = true; }
+              if (!s.payoff) { d.payoff += 1; s.payoff = true; }
+            }
+            s.calls += 1;
+          }
+        }
+      }
+      agentDays[day] = d;
+      const akeys = Object.keys(agentDays).sort();
+      while (akeys.length > 35) delete agentDays[akeys.shift()];
+      await this.storage.put("agentDays", agentDays);
+      await this.storage.put("agentSessions", sessions);
+      return Response.json({ ok: true, type: f.type });
+    }
     if (url.pathname === "/read") {
       const counts = (await this.storage.get("counts")) || {};
       const days = (await this.storage.get("days")) || {};
       const total = Object.values(counts).reduce((a, b) => a + b, 0);
-      return Response.json({ total, counts, days });
+      const agentDaysRaw = (await this.storage.get("agentDays")) || {};
+      const agents = agentDayView(agentDaysRaw[todayPT()] || emptyAgentDay(), {});
+      const agentsDays = {};
+      for (const [day, rec] of Object.entries(agentDaysRaw)) {
+        agentsDays[day] = agentDayView(rec, {});
+      }
+      return Response.json({ total, counts, days, agents, agentsDays });
     }
     return new Response("not found", { status: 404 });
   }
@@ -536,9 +877,10 @@ function serverCard(data) {
     name: "app.classactionhero/almanac",
     version: SERVER_INFO.version,
     title: SERVER_INFO.title,
-    description: "The Enshitification Almanac by Class Action Hero: scored company profiles with enshitification stage, documented incidents, regulator records, and the 40-method codebook of how platforms decay. Free read-only tools, no account required.",
+    // SEP-2127 (Final): <=100-char registry description; cards carry
+    // no tool lists (superseded SEP-1649 shape removed 2026-12-30).
+    description: "The Enshitification Almanac: scored company profiles, stages, incidents, and the method codebook.",
     websiteUrl: SERVER_INFO.websiteUrl,
-    tools: Object.keys(TOOLS),
     ...(data ? { data } : {}),
     remotes: [
       {
@@ -622,6 +964,150 @@ async function indexPayload(env) {
   };
 }
 
+
+// ---------------------------------------------------------------------------
+// Trust page (GET /trust), added 2026-12-29 (MCP trust pack): generated
+// at request time from the live data block plus one live golden-query
+// run shown with its source line. No baked figures.
+// ---------------------------------------------------------------------------
+
+
+// Search/answer-engine head layer (SEO pass 2026-12-30): task-
+// language title + meta description + canonical + JSON-LD on the
+// /trust page; worker-owned /robots.txt (Cloudflare content-
+// signals preamble preserved verbatim + allow-all + sitemap),
+// /sitemap.xml, and the /.well-known/mcp/server-card.json alias
+// for this server's existing SEP-2127 card. Head layer only: no
+// tool, price, cap or data behavior changed.
+const SEO_TITLE = "Which companies are in the Enshitification Almanac, and how bad is each one?";
+const SEO_DESCRIPTION = "How has this company gotten worse, and what is the evidence? The Enshitification Almanac scores companies by documented decline: stage, score, methods and dated incidents with sources for each profile.";
+const ROBOTS_PREAMBLE = `# As a condition of accessing this website, you agree to abide by the following
+# content signals:
+
+# (a)  If a content-signal = yes, you may collect content for the corresponding
+#      use.
+# (b)  If a content-signal = no, you may not collect content for the
+#      corresponding use.
+# (c)  If the website operator does not include a content signal for a
+#      corresponding use, the website operator neither grants nor restricts
+#      permission via content signal with respect to the corresponding use.
+
+# The content signals and their meanings are:
+
+# search:   building a search index and providing search results (e.g., returning
+#           hyperlinks and short excerpts from your website's contents). Search does not
+#           include providing AI-generated search summaries.
+# ai-input: inputting content into one or more AI models (e.g., retrieval
+#           augmented generation, grounding, or other real-time taking of content for
+#           generative AI search answers).
+# ai-train: training or fine-tuning AI models.
+
+# ANY RESTRICTIONS EXPRESSED VIA CONTENT SIGNALS ARE EXPRESS RESERVATIONS OF
+# RIGHTS UNDER ARTICLE 4 OF THE EUROPEAN UNION DIRECTIVE 2019/790 ON COPYRIGHT
+# AND RELATED RIGHTS IN THE DIGITAL SINGLE MARKET.`;
+function robotsTxt() {
+  return ROBOTS_PREAMBLE +
+    "\n\nUser-agent: *\nAllow: /\n\nSitemap: https://almanac-mcp.jzeichner.workers.dev/sitemap.xml\n";
+}
+function sitemapXml() {
+  const paths = ["/", "/trust", "/llms.txt", "/server-card", "/privacy"];
+  const rows = paths.map((x) =>
+    `  <url><loc>https://almanac-mcp.jzeichner.workers.dev${x}</loc></url>`).join("\n");
+  return `<?xml version="1.0" encoding="UTF-8"?>\n` +
+    `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${rows}\n</urlset>\n`;
+}
+function trustJsonLd() {
+  return JSON.stringify({
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    name: SERVER_INFO.title,
+    description: SEO_DESCRIPTION,
+    url: "https://almanac-mcp.jzeichner.workers.dev/",
+    applicationCategory: "BusinessApplication",
+    operatingSystem: "Any (MCP client)",
+    publisher: {
+      "@type": "Organization",
+      name: "Class Action Hero",
+      url: "https://classactionhero.app",
+    },
+  });
+}
+function escHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  }[c]));
+}
+
+async function trustPage(env) {
+  let data = null;
+  try { data = await loadData(env); } catch { data = null; }
+  let block = null;
+  try { block = data ? dataBlock(data) : null; } catch { block = null; }
+  const toolRows = Object.entries(TOOLS).map(([name, t]) => {
+    const ex = t.example
+      ? `<br>Example call: <code>${escHtml(name)} ${escHtml(t.example)}</code>`
+      : "";
+    return `<li><strong>${escHtml(name)}</strong>: ${escHtml(t.title || name)}.${ex}</li>`;
+  }).join("\n");
+  let goldenHtml;
+  try {
+    const result = await TOOLS.get_company.run({ id: "google-search" }, data);
+    const blocks = (result && result.content) || [];
+    const main = blocks[0] && blocks[0].text ? blocks[0].text : "";
+    const src = blocks[1] && blocks[1].text ? blocks[1].text : SOURCE_LINE;
+    goldenHtml =
+      `<p>Tool <code>${escHtml("get_company")}</code> called with ` +
+      `<code>${escHtml(JSON.stringify({ id: "google-search" }))}</code> when this page was generated:</p>\n` +
+      `<pre>${escHtml(main.slice(0, 4000))}</pre>\n<p>${escHtml(src)}</p>`;
+  } catch (e) {
+    goldenHtml = `<p>The sample call failed when this page was generated: ${escHtml(e.message)}</p>`;
+  }
+  const html = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>${escHtml(SEO_TITLE)}</title>
+<meta name="description" content="${escHtml(SEO_DESCRIPTION)}">
+<meta name="robots" content="index, follow">
+<link rel="canonical" href="https://almanac-mcp.jzeichner.workers.dev/trust">
+<script type="application/ld+json">${trustJsonLd()}</script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 52rem; padding: 0 1rem; line-height: 1.5; }
+pre { background: #f4f4f4; padding: 1rem; overflow-x: auto; font-size: 0.85em; }
+</style>
+</head>
+<body>
+<h1>${escHtml(SERVER_INFO.title)}</h1>
+<p>Trust page. Everything on this page is read from the live server or run live when the page is generated. Page generated at ${escHtml(new Date().toISOString())}.</p>
+<h2>Server</h2>
+<ul>
+<li>Registry name: <code>${escHtml("app.classactionhero/almanac")}</code></li>
+<li>Server version: ${escHtml(SERVER_INFO.version)}.</li>
+<li>MCP endpoint: <code>${escHtml(MCP_ENDPOINT)}</code></li>
+<li>Health: <a href="/health">/health</a> (this page rendering means the server is up).</li>
+<li>Server card: <a href="/server-card">/server-card</a>. Agent summary: <a href="/llms.txt">/llms.txt</a>.</li>
+</ul>
+<h2>Data</h2>
+<p>${escHtml(SOURCE_LINE)}</p>
+<pre>${escHtml(JSON.stringify(block, null, 2))}</pre>
+<h2>Tools and worked examples</h2>
+<ul>
+${toolRows}
+</ul>
+<h2>Live sample result</h2>
+${goldenHtml}
+<h2>Privacy</h2>
+<p><a href="/privacy">/privacy</a></p>
+<h2>Receipts</h2>
+<p>Receipts are not enabled on this server.</p>
+</body>
+</html>`;
+  return new Response(html, {
+    headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "public, max-age=120" },
+  });
+}
+
 export default {
   async fetch(request, env, cfCtx) {
     const url = new URL(request.url);
@@ -643,13 +1129,13 @@ export default {
       }));
     }
     if (request.method === "GET" && path === "/health") {
-      return withCors(Response.json({ ok: true, server: SERVER_INFO.name, version: SERVER_INFO.version }));
+      return withCors(Response.json({ ok: true, server: SERVER_INFO.name, version: SERVER_INFO.version, chassis: "own-" + SERVER_INFO.version }));
     }
     if (request.method === "GET" && (path === "/server-card" || path === "/mcp/server-card")) {
       let data = null;
       try { data = dataBlock(await loadData(env || {})); } catch { /* card still answers */ }
       return withCors(jsonWithType(serverCard(data), "application/mcp-server-card+json", {
-        "Cache-Control": "public, max-age=300",
+        "Cache-Control": "public, max-age=3600",
       }));
     }
     if (request.method === "GET" && path === "/.well-known/ai-catalog.json") {
@@ -657,10 +1143,52 @@ export default {
         "Cache-Control": "public, max-age=300",
       }));
     }
+    if (request.method === "GET" && (path === "/.well-known/skills/index.json" || path === "/.well-known/agent-skills/index.json")) {
+      return withCors(Response.json(await skillsWellKnownIndex(url.origin), {
+        headers: { "Cache-Control": "public, max-age=300" },
+      }));
+    }
+    const skillMdMatch = /^\/.well-known\/(?:skills|agent-skills)\/([a-z0-9][a-z0-9-]*)\/SKILL\.md$/.exec(path);
+    if (request.method === "GET" && skillMdMatch) {
+      const sk = SKILLS.find((x) => x.name === skillMdMatch[1]);
+      if (!sk) return withCors(Response.json({ error: "unknown skill" }, { status: 404 }));
+      return withCors(new Response(sk.content, {
+        headers: { "Content-Type": "text/markdown; charset=utf-8", "Cache-Control": "public, max-age=300" },
+      }));
+    }
     if (request.method === "GET" && path === "/.well-known/glama.json") {
       return withCors(jsonWithType(glamaJson(), "application/json", {
         "Cache-Control": "public, max-age=300",
       }));
+    }
+    if (request.method === "GET" && path === "/robots.txt") {
+      return withCors(new Response(robotsTxt(), {
+        headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "public, max-age=300" },
+      }));
+    }
+    if (request.method === "GET" && path === "/sitemap.xml") {
+      return withCors(new Response(sitemapXml(), {
+        headers: { "Content-Type": "application/xml; charset=utf-8", "Cache-Control": "public, max-age=300" },
+      }));
+    }
+    if (request.method === "GET" && path === "/.well-known/mcp/server-card.json") {
+      // Same document as /server-card (SEP-2127 pass 2026-12-30:
+      // the well-known alias serves identical content, data block
+      // included, so the two paths can never drift apart).
+      let data = null;
+      try { data = dataBlock(await loadData(env || {})); } catch { /* card still answers */ }
+      return withCors(jsonWithType(serverCard(data), "application/mcp-server-card+json", {
+        "Cache-Control": "public, max-age=3600",
+      }));
+    }
+    if (request.method === "GET" && path === "/llms.txt") {
+      return withCors(new Response(LLMS_TXT, { headers: { "Content-Type": "text/plain; charset=utf-8" } }));
+    }
+    if (request.method === "GET" && (path === "/privacy" || path === "/privacy/")) {
+      return withCors(new Response(PRIVACY_MD, { headers: { "Content-Type": "text/markdown; charset=utf-8" } }));
+    }
+    if (request.method === "GET" && path === "/trust") {
+      return withCors(await trustPage(env || {}));
     }
     if (request.method === "GET" && (path === "/" || path === "/mcp")) {
       return withCors(Response.json(await indexPayload(env || {}), {
